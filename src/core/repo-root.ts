@@ -25,19 +25,15 @@ export function findRepoRoot(startDir: string = process.cwd()): string | null {
 /**
  * Where auto-detect found the skills directory.
  *   - `explicit`                    — user passed --skills-dir / equivalent
- *   - `openclaw_workspace_env`       — $OPENCLAW_WORKSPACE/skills
- *   - `openclaw_workspace_env_root`  — $OPENCLAW_WORKSPACE/ (AGENTS.md at
- *                                      workspace root; skills in subdir)
- *   - `openclaw_workspace_home`      — ~/.openclaw/workspace/skills
- *   - `openclaw_workspace_home_root` — ~/.openclaw/workspace (root AGENTS.md)
+ *   - `hermes_workspace_env`         — $HERMES_WORKSPACE/skills
+ *   - `hermes_workspace_env_root`    — $HERMES_WORKSPACE/ (AGENTS.md or
+ *                                      RESOLVER.md at workspace root; skills in subdir)
  *   - `repo_root`                    — walked up from cwd, found gbrain repo
  *   - `cwd_skills`                   — ./skills fallback
  */
 export type SkillsDirSource =
-  | 'openclaw_workspace_env'
-  | 'openclaw_workspace_env_root'
-  | 'openclaw_workspace_home'
-  | 'openclaw_workspace_home_root'
+  | 'hermes_workspace_env'
+  | 'hermes_workspace_env_root'
   | 'repo_root'
   | 'cwd_skills';
 
@@ -65,7 +61,7 @@ function resolveWorkspaceSkillsDir(
   if (hasResolverFile(subdir)) {
     return { dir: subdir, source: sourceSubdir };
   }
-  // Fallback: resolver file at workspace root (OpenClaw-native layout).
+  // Fallback: resolver file at workspace root.
   // The skills/ subtree still governs file layout even when routing lives
   // at workspace root. Return the skills subdir so downstream file lookups
   // work; the resolver parser knows how to look one level up.
@@ -77,13 +73,12 @@ function resolveWorkspaceSkillsDir(
 
 /**
  * Auto-detect the skills directory. Priority (D-CX-4, post-codex-review):
- *   1. $OPENCLAW_WORKSPACE when explicitly set (env > repo-root walk)
- *   2. ~/.openclaw/workspace/ (user's default OpenClaw deployment)
- *   3. findRepoRoot() walk from cwd (gbrain's own repo)
- *   4. ./skills fallback (dev scratch, fixtures)
+ *   1. $HERMES_WORKSPACE when explicitly set (env > repo-root walk)
+ *   2. findRepoRoot() walk from cwd (gbrain's own repo)
+ *   3. ./skills fallback (dev scratch, fixtures)
  *
  * The prior order put `findRepoRoot` first, which meant
- * `export OPENCLAW_WORKSPACE=...; gbrain check-resolvable` run from
+ * `export HERMES_WORKSPACE=...; gbrain check-resolvable` run from
  * inside the gbrain repo silently shadowed the env var by walking up
  * to gbrain's own skills/. Explicit env should win. Unset env → behavior
  * is unchanged from before.
@@ -94,37 +89,26 @@ export function autoDetectSkillsDir(
   startDir: string = process.cwd(),
   env: NodeJS.ProcessEnv = process.env,
 ): SkillsDirDetection {
-  // 1. $OPENCLAW_WORKSPACE wins when explicitly set.
-  if (env.OPENCLAW_WORKSPACE) {
-    const workspace = isAbsolute(env.OPENCLAW_WORKSPACE)
-      ? env.OPENCLAW_WORKSPACE
-      : resolvePath(startDir, env.OPENCLAW_WORKSPACE);
+  // 1. $HERMES_WORKSPACE wins when explicitly set.
+  if (env.HERMES_WORKSPACE) {
+    const workspace = isAbsolute(env.HERMES_WORKSPACE)
+      ? env.HERMES_WORKSPACE
+      : resolvePath(startDir, env.HERMES_WORKSPACE);
     const resolved = resolveWorkspaceSkillsDir(
       workspace,
-      'openclaw_workspace_env',
-      'openclaw_workspace_env_root',
+      'hermes_workspace_env',
+      'hermes_workspace_env_root',
     );
     if (resolved) return resolved;
   }
 
-  // 2. ~/.openclaw/workspace as the default user-level OpenClaw deployment.
-  if (env.HOME) {
-    const workspace = join(env.HOME, '.openclaw', 'workspace');
-    const resolved = resolveWorkspaceSkillsDir(
-      workspace,
-      'openclaw_workspace_home',
-      'openclaw_workspace_home_root',
-    );
-    if (resolved) return resolved;
-  }
-
-  // 3. gbrain repo walk from cwd.
+  // 2. gbrain repo walk from cwd.
   const repoRoot = findRepoRoot(startDir);
   if (repoRoot && isGbrainRepoRoot(repoRoot)) {
     return { dir: join(repoRoot, 'skills'), source: 'repo_root' };
   }
 
-  // 4. ./skills fallback.
+  // 3. ./skills fallback.
   const cwdSkills = join(startDir, 'skills');
   if (hasResolverFile(cwdSkills)) {
     return { dir: cwdSkills, source: 'cwd_skills' };
@@ -147,8 +131,7 @@ function isGbrainRepoRoot(dir: string): boolean {
  */
 export const AUTO_DETECT_HINT = [
   `  1. --skills-dir flag`,
-  `  2. $OPENCLAW_WORKSPACE/{skills/,}{${RESOLVER_FILENAMES.join(',')}}`,
-  `  3. ~/.openclaw/workspace/{skills/,}{${RESOLVER_FILENAMES.join(',')}}`,
-  `  4. repo root with skills/${RESOLVER_FILENAMES.join(' or skills/')}`,
-  `  5. ./skills/${RESOLVER_FILENAMES.join(' or ./skills/')}`,
+  `  2. $HERMES_WORKSPACE/{skills/,}{${RESOLVER_FILENAMES.join(',')}}`,
+  `  3. repo root with skills/${RESOLVER_FILENAMES.join(' or skills/')}`,
+  `  4. ./skills/${RESOLVER_FILENAMES.join(' or ./skills/')}`,
 ].join('\n');

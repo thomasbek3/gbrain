@@ -23,9 +23,8 @@
  *      after SHRINK_HEAL_AFTER successes the factor heals back toward the
  *      recipe-declared safety_factor.
  *
- *   7. Startup warning (D9-B) — gateway construction warns once per recipe
- *      with an embedding touchpoint missing max_batch_tokens (excluding the
- *      OpenAI canonical fast-path recipe).
+ *   7. Startup warning (D9-B) — built-in recipes are fully capped, so gateway
+ *      construction is quiet for missing max_batch_tokens.
  */
 
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
@@ -39,6 +38,7 @@ import {
   __getShrinkStateForTests,
 } from '../../src/core/ai/gateway.ts';
 import { AIConfigError, AITransientError } from '../../src/core/ai/errors.ts';
+import { listRecipes } from '../../src/core/ai/recipes/index.ts';
 
 // --------- Test helpers ---------
 
@@ -360,30 +360,28 @@ describe('shrink-on-miss adaptive cache', () => {
 describe('startup warning for recipes missing max_batch_tokens', () => {
   beforeEach(() => resetGateway());
 
-  test('first configureGateway call warns about each missing-cap recipe; subsequent calls suppressed', () => {
+  test('built-in embedding recipes declare caps, so configureGateway stays quiet', () => {
     const warnings: string[] = [];
     const original = console.warn;
     console.warn = (msg: string) => warnings.push(String(msg));
     try {
       configureOpenAI();
       const firstCallCount = warnings.length;
-      // Reconfigure: the warning should NOT re-fire for the same recipes
-      // within one process (we already told the operator).
+      // Reconfigure: there should still be no missing-cap warnings.
       configureOpenAI();
       expect(warnings.length).toBe(firstCallCount);
     } finally {
       console.warn = original;
     }
 
-    // The warning text should match the documented contract.
-    const contractMatch = warnings.filter(w =>
-      w.includes('[ai.gateway]') && w.includes('declares an embedding touchpoint'),
+    const missingCaps = listRecipes().filter(r =>
+      r.id !== 'openai' &&
+      r.touchpoints.embedding &&
+      r.touchpoints.embedding.max_batch_tokens === undefined,
     );
-    expect(contractMatch.length).toBeGreaterThan(0);
+    expect(missingCaps.map(r => r.id)).toEqual([]);
 
-    // Voyage declares max_batch_tokens → suppressed. OpenAI is the
-    // canonical fast-path recipe → also suppressed by id. Both must be
-    // absent from the warnings.
+    expect(warnings.find(w => w.includes('declares an embedding touchpoint'))).toBeUndefined();
     expect(warnings.find(w => w.includes('"voyage"'))).toBeUndefined();
     expect(warnings.find(w => w.includes('"openai"'))).toBeUndefined();
   });

@@ -201,7 +201,7 @@ export async function runSkillifyScaffold(args: string[]): Promise<void> {
   }
   if (!skillsDir) {
     console.error(
-      'Error: could not auto-detect skills/. Pass --skills-dir or set $OPENCLAW_WORKSPACE.',
+      'Error: could not auto-detect skills/. Pass --skills-dir or set $HERMES_WORKSPACE.',
     );
     process.exit(2);
   }

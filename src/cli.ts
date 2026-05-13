@@ -585,6 +585,15 @@ async function handleCliOnly(command: string, args: string[]) {
     return;
   }
 
+  if (command === 'reindex-frontmatter') {
+    // This command owns its engine lifecycle. Handle it before the generic
+    // CLI-only DB connection below; otherwise PGLite self-deadlocks by
+    // opening one engine here and a second inside reindexFrontmatterCli().
+    const { reindexFrontmatterCli } = await import('./commands/reindex-frontmatter.ts');
+    await reindexFrontmatterCli(args);
+    return;
+  }
+
   // All remaining CLI-only commands need a DB connection
   const engine = await connectEngine();
   try {

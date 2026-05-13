@@ -145,6 +145,17 @@ export function resolveSlug(fileDir: string, relTarget: string, allSlugs: Set<st
     if (allSlugs.has(candidate)) return candidate;
   }
 
+  // Obsidian vaults often use bare wikilinks (`[[page-name]]`) even when the
+  // target file lives under wiki/concepts/, wiki/entities/, or wiki/sources/.
+  // Treat a unique basename match as resolvable so GBrain's derived graph
+  // reflects the canonical markdown library instead of requiring agents to
+  // rewrite every existing wikilink into engine-relative paths.
+  const basenameMatches = Array.from(allSlugs).filter(slug => {
+    const last = slug.split('/').pop();
+    return last === targetNoExt;
+  });
+  if (basenameMatches.length === 1) return basenameMatches[0];
+
   return null;
 }
 
@@ -259,15 +270,36 @@ export async function extractLinksFromFile(
 /** Extract timeline entries from markdown content */
 export function extractTimelineFromContent(content: string, slug: string): ExtractedTimelineEntry[] {
   const entries: ExtractedTimelineEntry[] = [];
+  const seen = new Set<string>();
 
-  // Format 1: Bullet — - **YYYY-MM-DD** | Source — Summary
+  function push(entry: ExtractedTimelineEntry) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) return;
+    const key = `${entry.slug}::${entry.date}::${entry.summary}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push(entry);
+  }
+
+  // Canonical parser shared with DB extraction. Supports Obsidian/GBrain lines
+  // such as `- **YYYY-MM-DD** | Summary` and multi-line details.
+  for (const entry of parseTimelineEntries(content)) {
+    push({
+      slug,
+      date: entry.date,
+      source: 'markdown',
+      summary: entry.summary,
+      detail: entry.detail || undefined,
+    });
+  }
+
+  // Back-compat: older examples used `- **DATE** | Source — Summary`.
   const bulletPattern = /^-\s+\*\*(\d{4}-\d{2}-\d{2})\*\*\s*\|\s*(.+?)\s*[—–-]\s*(.+)$/gm;
   let match;
   while ((match = bulletPattern.exec(content)) !== null) {
-    entries.push({ slug, date: match[1], source: match[2].trim(), summary: match[3].trim() });
+    push({ slug, date: match[1], source: match[2].trim(), summary: match[3].trim() });
   }
 
-  // Format 2: Header — ### YYYY-MM-DD — Title
+  // Header form: `### YYYY-MM-DD — Title`.
   const headerPattern = /^###\s+(\d{4}-\d{2}-\d{2})\s*[—–-]\s*(.+)$/gm;
   while ((match = headerPattern.exec(content)) !== null) {
     const afterIdx = match.index + match[0].length;
@@ -278,8 +310,38 @@ export function extractTimelineFromContent(content: string, slug: string): Extra
       nextSection >= 0 ? nextSection : content.length,
     );
     const detail = content.slice(afterIdx, endIdx).trim();
-    entries.push({ slug, date: match[1], source: 'markdown', summary: match[2].trim(), detail: detail || undefined });
+    push({ slug, date: match[1], source: 'markdown', summary: match[2].trim(), detail: detail || undefined });
   }
+
+  // Fallback for pages with structured date metadata but no explicit timeline
+  // block. This keeps raw/source pages temporally searchable without editing
+  // immutable raw markdown; explicit timeline lines still win via dedup above.
+  try {
+    const parsed = parseMarkdown(content, slug + '.md');
+    const fm = parsed.frontmatter || {};
+    const title = parsed.title || slug.split('/').pop() || slug;
+    const candidates: Array<[string, string]> = [
+      ['event_date', String(fm.event_date || '')],
+      ['date', String(fm.date || '')],
+      ['published', String(fm.published || '')],
+      ['created', String(fm.created || '')],
+      ['updated', String(fm.updated || '')],
+    ];
+    for (const [field, raw] of candidates) {
+      const m = /\d{4}-\d{2}-\d{2}/.exec(raw);
+      if (!m) continue;
+      const verb = field === 'published' ? 'Source published'
+        : field === 'updated' ? 'Knowledge page updated'
+          : field === 'created' ? 'Knowledge page created'
+            : 'Dated knowledge event';
+      push({ slug, date: m[0], source: `frontmatter:${field}`, summary: `${verb}: ${title}` });
+      break;
+    }
+    if (entries.length === 0) {
+      const m = /(?:^|[^0-9])(20\d{2}-\d{2}-\d{2})(?:[^0-9]|$)/.exec(slug);
+      if (m) push({ slug, date: m[1], source: 'slug', summary: `Dated knowledge page: ${title}` });
+    }
+  } catch { /* timeline fallback is best-effort */ }
 
   return entries;
 }

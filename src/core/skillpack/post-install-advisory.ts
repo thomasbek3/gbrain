@@ -183,8 +183,8 @@ function renderAdvisory(opts: {
   lines.push('');
   if (opts.workspaceNotDetected) {
     lines.push(
-      '(NOTE: No OpenClaw workspace was detected at the default location. ' +
-        'Set $OPENCLAW_WORKSPACE or pass --skills-dir to gbrain skillpack install.)',
+      '(NOTE: No Hermes workspace was detected at the default location. ' +
+        'Set $HERMES_WORKSPACE or pass --skills-dir to gbrain skillpack install.)',
     );
     lines.push('');
   }

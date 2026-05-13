@@ -111,11 +111,23 @@ export function normalizeText(s: string): string {
  * All returned phrases are normalized via `normalizeText`.
  */
 export function extractTriggerPhrases(cellText: string): string[] {
-  const quoted = [...cellText.matchAll(/"([^"]+)"/g)].map(m => m[1]);
-  const source = quoted.length > 0 ? quoted : [cellText];
-  return source
+  const quoted: string[] = [];
+  const unquoted = cellText.replace(/"([^"]+)"/g, (_match, phrase: string) => {
+    quoted.push(phrase);
+    return ' ';
+  });
+
+  // Mixed quoted/unquoted resolver rows use commas as phrase separators.
+  // Unquoted prose rows often use commas inside a single description, so split
+  // those only on semicolons. This keeps rows like `User shares a link, article,
+  // tweet, or idea` from becoming broad one-word triggers while allowing local
+  // resolver rows to append unquoted phrase variants beside quoted examples.
+  const unquotedSeparator = quoted.length > 0 ? /[;,]/g : /;/g;
+  const source = [...quoted, ...unquoted.split(unquotedSeparator)];
+
+  return [...new Set(source
     .map(normalizeText)
-    .filter(s => s.length >= 3); // drop empty or trivially-short phrases
+    .filter(s => s.length >= 3))]; // drop empty or trivially-short phrases
 }
 
 // ---------------------------------------------------------------------------

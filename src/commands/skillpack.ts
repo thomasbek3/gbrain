@@ -28,7 +28,7 @@ import { autoDetectSkillsDir } from '../core/repo-root.ts';
 const HELP_TOP = `gbrain skillpack <subcommand> [options]
 
 Subcommands:
-  list             Print every skill bundled in openclaw.plugin.json.
+  list             Print every skill bundled in hermes.plugin.json.
   install <name>   Copy one skill (or --all) into a target workspace.
                    Data-loss protected: per-file diff, --overwrite-local
                    escape hatch, lockfile + atomic AGENTS.md update.
@@ -83,7 +83,7 @@ export async function runSkillpack(args: string[]): Promise<void> {
 
 const HELP_LIST = `gbrain skillpack list [--json]
 
-Print every skill bundled in openclaw.plugin.json, one per line.
+Print every skill bundled in hermes.plugin.json, one per line.
 Exit 0 always (unless the manifest is missing/malformed).
 `;
 
@@ -157,14 +157,14 @@ interface InstallFlags {
 
 const HELP_INSTALL = `gbrain skillpack install <name> | --all [options]
 
-Copy bundled skills into a target OpenClaw workspace. The target is
-auto-detected (\$OPENCLAW_WORKSPACE, then ~/.openclaw/workspace, then
+Copy bundled skills into a target Hermes workspace. The target is
+auto-detected (\$HERMES_WORKSPACE, then ~/.hermes/workspace, then
 --skills-dir). Shared convention files are installed alongside
 (dependency closure per codex D-CX-10).
 
 Arguments:
   <name>               Install a single skill by slug.
-  --all                Install every skill in openclaw.plugin.json#skills.
+  --all                Install every skill in hermes.plugin.json#skills.
 
 Options:
   --dry-run            Preview file operations; no writes.
@@ -265,7 +265,7 @@ async function runInstall(args: string[]): Promise<void> {
   }
   if (!targetSkillsDir) {
     console.error(
-      'Error: could not find a target skills directory. Set $OPENCLAW_WORKSPACE or pass --skills-dir / --workspace.',
+      'Error: could not find a target skills directory. Set $HERMES_WORKSPACE or pass --skills-dir / --workspace.',
     );
     process.exit(2);
   }
@@ -415,7 +415,7 @@ async function runDiff(args: string[]): Promise<void> {
     if (detected.dir) targetSkillsDir = detected.dir;
   }
   if (!targetSkillsDir) {
-    console.error('Error: pass --skills-dir or set $OPENCLAW_WORKSPACE.');
+    console.error('Error: pass --skills-dir or set $HERMES_WORKSPACE.');
     process.exit(2);
   }
 
@@ -466,7 +466,7 @@ interface UninstallFlags {
 
 const HELP_UNINSTALL = `gbrain skillpack uninstall <name> [options]
 
-Remove one bundled skill from a target OpenClaw workspace. Inverse of
+Remove one bundled skill from a target Hermes workspace. Inverse of
 install. Symmetric data-loss posture: refuses if the slug isn't in the
 managed-block's cumulative-slugs receipt (D8) or if any file diverges
 from the bundle (D11).
@@ -563,7 +563,7 @@ async function runUninstall(args: string[]): Promise<void> {
   }
   if (!targetSkillsDir) {
     console.error(
-      'Error: could not find a target skills directory. Set $OPENCLAW_WORKSPACE or pass --skills-dir / --workspace.',
+      'Error: could not find a target skills directory. Set $HERMES_WORKSPACE or pass --skills-dir / --workspace.',
     );
     process.exit(2);
   }

@@ -159,7 +159,7 @@ export function parseResolverEntries(resolverContent: string): ResolverEntry[] {
 // Manifest loading is now delegated to src/core/skill-manifest.ts
 // (loadOrDeriveManifest). That module auto-derives from walking
 // `skillsDir/*/SKILL.md` when manifest.json is missing — the scenario
-// needed for AGENTS.md-only OpenClaw deployments. See D-CX-12 / F-ENG-1.
+// needed for AGENTS.md-only legacy host-agent deployments. See D-CX-12 / F-ENG-1.
 
 /** Simple YAML frontmatter parser — extracts triggers array if present. */
 function extractTriggers(skillContent: string): string[] {
@@ -250,9 +250,9 @@ export function checkResolvable(skillsDir: string): ResolvableReport {
 
   // Load inputs
   // Accept RESOLVER.md or AGENTS.md (W1). Also check one level up: the
-  // reference OpenClaw deployment layout places AGENTS.md at the
+  // reference workspace-root layout places AGENTS.md at the
   // workspace root, with skills/ below. We try skills dir first
-  // (gbrain-native), then its parent (OpenClaw-native).
+  // (gbrain-native), then its parent (workspace-root layout).
   const resolverPath =
     findResolverFile(skillsDir) ?? findResolverFile(join(skillsDir, '..'));
   if (!resolverPath) {

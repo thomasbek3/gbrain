@@ -446,7 +446,7 @@ export function detectInstallTarget(): InstallTarget {
   return 'linux-cron';
 }
 
-function detectOpenClaw(): { detected: boolean; bootstrapCandidates: string[] } {
+function detectLegacyHostBootstrap(): { detected: boolean; bootstrapCandidates: string[] } {
   const home = process.env.HOME || '';
   const candidates = [
     process.env.OPENCLAW_HOME ? join(process.env.OPENCLAW_HOME, 'hooks', 'bootstrap', 'ensure-services.sh') : '',
@@ -616,17 +616,19 @@ echo \$! > ~/.gbrain/autopilot.pid
   console.log(`  bash ${scriptPath}`);
   console.log('');
 
-  // OpenClaw detection + optional auto-injection into ensure-services.sh.
-  const { detected, bootstrapCandidates } = detectOpenClaw();
+  // Legacy host-agent bootstrap detection + optional auto-injection into
+  // ensure-services.sh. This remains compatibility-only; Thomas's local path
+  // uses Hermes via HERMES_WORKSPACE.
+  const { detected, bootstrapCandidates } = detectLegacyHostBootstrap();
   if (detected) {
-    console.log(`OpenClaw detected. Bootstrap candidates found:`);
+    console.log(`Legacy host-agent bootstrap detected. Bootstrap candidates found:`);
     for (const p of bootstrapCandidates) console.log(`  - ${p}`);
     console.log('');
   }
 
   const shouldInject = (injectOpts: { detected: boolean; injectBootstrap: boolean; noInject: boolean }) => {
     if (injectOpts.noInject) return false;
-    // Auto-inject by default when OpenClaw is detected + at least one
+    // Auto-inject by default when a legacy host bootstrap is detected + at least one
     // candidate exists. Users can explicitly opt in with --inject-bootstrap
     // on other hosts (uncommon).
     if (injectOpts.detected && bootstrapCandidates.length > 0) return true;
@@ -725,9 +727,9 @@ function uninstallDaemon() {
       console.error(`  [warn] start script: ${e instanceof Error ? e.message : e}`);
     }
   }
-  // Remove marker-line from any OpenClaw bootstrap we previously injected.
+  // Remove marker-line from any legacy host bootstrap we previously injected.
   try {
-    const { bootstrapCandidates } = detectOpenClaw();
+    const { bootstrapCandidates } = detectLegacyHostBootstrap();
     for (const candidate of bootstrapCandidates) {
       try {
         const content = readFileSync(candidate, 'utf-8');
@@ -752,7 +754,7 @@ function uninstallDaemon() {
         console.error(`  [warn] bootstrap ${candidate}: ${e instanceof Error ? e.message : e}`);
       }
     }
-  } catch { /* OpenClaw detection best-effort */ }
+  } catch { /* legacy host bootstrap detection best-effort */ }
 
   // Linux crontab (don't gate on platform — the user may have run `--install
   // --target linux-cron` on a different machine that now has the crontab).

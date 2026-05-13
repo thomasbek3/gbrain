@@ -151,17 +151,15 @@ export function resolveSkillsDir(flags: Flags): {
         'Could not auto-detect skills/ with a RESOLVER.md or AGENTS.md.\n' +
         'Priority order:\n' +
         AUTO_DETECT_HINT +
-        '\nFix: export OPENCLAW_WORKSPACE=<path> or pass --skills-dir <path>.',
+        '\nFix: export HERMES_WORKSPACE=<path> or pass --skills-dir <path>.',
       source: null,
     };
   }
 
   const sourceLabel = {
     repo_root: 'repo root skills/',
-    openclaw_workspace_env: '$OPENCLAW_WORKSPACE/skills',
-    openclaw_workspace_env_root: '$OPENCLAW_WORKSPACE (AGENTS.md at workspace root)',
-    openclaw_workspace_home: '~/.openclaw/workspace/skills',
-    openclaw_workspace_home_root: '~/.openclaw/workspace (AGENTS.md at workspace root)',
+    hermes_workspace_env: '$HERMES_WORKSPACE/skills',
+    hermes_workspace_env_root: '$HERMES_WORKSPACE (AGENTS.md or RESOLVER.md at workspace root)',
     cwd_skills: './skills',
   }[detected.source!]!;
 

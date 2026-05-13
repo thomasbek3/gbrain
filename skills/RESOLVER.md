@@ -19,7 +19,7 @@ This is the dispatcher. Skills are the implementation. **Read the skill file bef
 | Where does a new file go? Filing rules | `skills/repo-architecture/SKILL.md` |
 | Fix broken citations in brain pages | `skills/citation-fixer/SKILL.md` |
 | "citation audit", "check citations", "fix citations" | `skills/citation-fixer/SKILL.md` (focused fix). For broader brain health, chain into `skills/maintain/SKILL.md` |
-| "Research", "track", "extract from email", "investor updates", "donations" | `skills/data-research/SKILL.md` |
+| "data research", "track", "extract from email", "investor updates", "donations" | `skills/data-research/SKILL.md` |
 | Share a brain page as a link | `skills/publish/SKILL.md` |
 | "validate frontmatter", "check frontmatter", "fix frontmatter", "frontmatter audit", "brain lint" | `skills/frontmatter-guard/SKILL.md` |
 
@@ -27,8 +27,9 @@ This is the dispatcher. Skills are the implementation. **Read the skill file bef
 
 | Trigger | Skill |
 |---------|-------|
+| Voice memo, voice note, audio note to transcribe/file/preserve verbatim; ingest this voice memo; transcribe and file this audio message; save this audio note; audio message into the right directory; original audio attached | `skills/voice-note-ingest/SKILL.md` |
 | User shares a link, article, tweet, or idea | `skills/idea-ingest/SKILL.md` |
-| Video, audio, PDF, book, YouTube, screenshot | `skills/media-ingest/SKILL.md` |
+| Video, audio, PDF, book, YouTube, screenshot; process this book and ingest; ingest this PDF book; summarize this book; extract the entities | `skills/media-ingest/SKILL.md` |
 | Meeting transcript received | `skills/meeting-ingestion/SKILL.md` |
 | Generic "ingest this" (auto-routes to above) | `skills/ingest/SKILL.md` |
 
@@ -109,20 +110,20 @@ These apply to ALL brain-writing skills:
 
 | Trigger | Skill |
 |---------|-------|
-| "personalized version of this book" | `skills/book-mirror/SKILL.md` |
+| "personalized version of this book", "mirror this book", "two-column book analysis", "apply this book to my life", how does this book apply to me, produce a personalized version, book chapter-by-chapter mapping | `skills/book-mirror/SKILL.md` |
 
-| "enrich this article" | `skills/article-enrichment/SKILL.md` |
+| "enrich this article", batch enrich pass, unstructured articles, brain pages useful, enriching the article dumps, enrich brain pages, raw content with no executive summary, quotes/key insights/why-it-matters | `skills/article-enrichment/SKILL.md` |
 
-| "strategic reading" | `skills/strategic-reading/SKILL.md` |
+| "strategic reading", read this through the lens of, read through the lens of, apply this to my problem, what can I learn from this, extract a playbook from this case study, hostile gatekeeper, product launch tactics | `skills/strategic-reading/SKILL.md` |
 
-| "concept synthesis" | `skills/concept-synthesis/SKILL.md` |
+| "concept synthesis", synthesize my concepts, synthesize concepts, intellectual map, patterns across my notes, patterns across notes, group them into clusters, group into clusters, canon vs riff, idea evolution | `skills/concept-synthesis/SKILL.md` |
 
-| "perplexity research" | `skills/perplexity-research/SKILL.md` |
+| "perplexity research", what's new about this company, current state, YC W26 batch announcements, web research pass, focus on the delta, what changed about this funding round, what changed since I last looked, funding round delta | `skills/perplexity-research/SKILL.md` |
 
-| "crawl my archive" | `skills/archive-crawler/SKILL.md` |
+| "crawl my archive", find gold in my archive, old letters and ideas, archive crawler, gbrain.yml allow-listed paths, scan Dropbox, substantive email threads, mine my old files, journal entries/reflections worth ingesting | `skills/archive-crawler/SKILL.md` |
 
-| "verify this academic claim" | `skills/academic-verify/SKILL.md` |
+| "verify this academic claim", check this study, study cited in the article, academic verify, validate citation, Stanford study, original paper, replicated, source data, Retraction Watch, is this study real | `skills/academic-verify/SKILL.md` |
 
-| "make pdf from brain" | `skills/brain-pdf/SKILL.md` |
+| "make pdf from brain", brain pdf, convert brain page to pdf, publish this page as pdf, publish page as pdf, export brain page to a clean PDF, export brain page to PDF, draft watermark, printable deliverable | `skills/brain-pdf/SKILL.md` |
 
-| "voice note" | `skills/voice-note-ingest/SKILL.md` |
+| "voice note", voice memo, ingest this voice memo, audio message, audio note, transcribe and file, save this audio note, original audio attached, preserve my words verbatim | `skills/voice-note-ingest/SKILL.md` |

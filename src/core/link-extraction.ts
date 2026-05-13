@@ -39,12 +39,13 @@ export type LinkResolutionType = 'qualified' | 'unqualified';
 
 /**
  * Directory prefix whitelist. These are the top-level slug dirs the extractor
- * recognizes as entity references. Upstream canonical + our extensions:
- *   - Gbrain canonical: people, companies, meetings, concepts, deal, civic, project, source, media, yc, projects
- *   - Our domain extensions: tech, finance, personal, openclaw (domain-organized wikis)
- *   - Our entity prefix: entities (we kept some legacy entities/projects/ pages)
+ * recognizes as page references. Upstream canonical + local Obsidian vault
+ * layout:
+ *   - canonical: people, companies, meetings, concepts, deal, civic, project, source, media, yc, projects
+ *   - local vaults: entities, sources, synthesis, outputs, raw
+ *   - legacy compatibility: tech, finance, personal, openclaw
  */
-const DIR_PATTERN = '(?:people|companies|meetings|concepts|deal|civic|project|projects|source|media|yc|tech|finance|personal|openclaw|entities)';
+const DIR_PATTERN = '(?:people|companies|meetings|concepts|deal|civic|project|projects|source|sources|media|yc|tech|finance|personal|openclaw|entities|synthesis|outputs|raw)';
 
 /**
  * Match `[Name](path)` markdown links pointing to entity directories.

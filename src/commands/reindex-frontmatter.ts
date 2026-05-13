@@ -164,7 +164,9 @@ export async function reindexFrontmatterCli(args: string[]): Promise<void> {
     console.error('No gbrain config; run `gbrain init` first.');
     process.exit(1);
   }
-  const engine = await createEngine(toEngineConfig(cfg));
+  const engineConfig = toEngineConfig(cfg);
+  const engine = await createEngine(engineConfig);
+  await engine.connect(engineConfig);
 
   try {
     const result = await runReindexFrontmatter(engine, opts);

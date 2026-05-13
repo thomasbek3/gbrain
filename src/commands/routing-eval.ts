@@ -100,7 +100,7 @@ function resolveSkillsDir(
       source: null,
       error: 'no_skills_dir',
       message:
-        'Could not auto-detect skills/ with a resolver file. Set $OPENCLAW_WORKSPACE or pass --skills-dir.',
+        'Could not auto-detect skills/ with a resolver file. Set $HERMES_WORKSPACE or pass --skills-dir.',
     };
   }
   return { dir: detected.dir, source: detected.source, error: null, message: null };

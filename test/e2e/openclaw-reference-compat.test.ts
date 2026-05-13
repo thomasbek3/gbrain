@@ -47,15 +47,15 @@ describe('OpenClaw reference workspace compat (W1 + W2 + W3)', () => {
     expect(existsSync(join(FIXTURE, 'skills', 'manifest.json'))).toBe(false);
   });
 
-  it('auto-detects skills dir via $OPENCLAW_WORKSPACE (D-CX-4 priority)', () => {
+  it('auto-detects skills dir via $HERMES_WORKSPACE (D-CX-4 priority)', () => {
     // Priority: explicit env wins over repo-root walk. Without the
     // env var, we'd get gbrain's own repo. With it set, we should
     // get the fixture's skills dir.
-    const detected = autoDetectSkillsDir(process.cwd(), { OPENCLAW_WORKSPACE: FIXTURE });
+    const detected = autoDetectSkillsDir(process.cwd(), { HERMES_WORKSPACE: FIXTURE });
     expect(detected.dir).toBe(SKILLS_DIR);
     // AGENTS.md is at the workspace root, not inside skills/, so the
     // source should be the workspace-root variant.
-    expect(detected.source).toBe('openclaw_workspace_env_root');
+    expect(detected.source).toBe('hermes_workspace_env_root');
   });
 
   it('auto-derives manifest from SKILL.md walk (F-ENG-1)', () => {
@@ -101,11 +101,11 @@ describe('OpenClaw reference workspace compat (W1 + W2 + W3)', () => {
     expect(env.report.summary.total_skills).toBe(4);
   });
 
-  it('CLI subprocess: $OPENCLAW_WORKSPACE auto-detect without --skills-dir', () => {
+  it('CLI subprocess: $HERMES_WORKSPACE auto-detect without --skills-dir', () => {
     const r = spawnSync('bun', [CLI, 'check-resolvable', '--json'], {
       encoding: 'utf-8',
       cwd: REPO,
-      env: { ...process.env, OPENCLAW_WORKSPACE: FIXTURE },
+      env: { ...process.env, HERMES_WORKSPACE: FIXTURE },
       maxBuffer: 10 * 1024 * 1024,
     });
     expect(r.status).toBe(0);
