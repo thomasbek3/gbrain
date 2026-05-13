@@ -594,6 +594,25 @@ export const MIGRATIONS: Migration[] = [
             NOT NULL DEFAULT 'default' REFERENCES sources(id) ON DELETE CASCADE;
           CREATE INDEX IF NOT EXISTS idx_files_source_id ON files(source_id);
 
+          -- 1a'. Defensive FK repair. ALTER TABLE ADD COLUMN IF NOT EXISTS is a
+          --      no-op when the column already exists, so the inline FK never
+          --      re-adds. Some test paths (notably postgres-bootstrap.test.ts)
+          --      drop the sources table CASCADE which removes
+          --      files_source_id_fkey while leaving files.source_id intact.
+          --      Without this block the FK would never come back on upgrade,
+          --      and CASCADE-on-source-delete silently stops working.
+          DO $$ BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM pg_constraint
+              WHERE conname = 'files_source_id_fkey'
+                AND conrelid = 'files'::regclass
+            ) THEN
+              ALTER TABLE files
+                ADD CONSTRAINT files_source_id_fkey
+                FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE;
+            END IF;
+          END $$;
+
           -- 1b. page_id (nullable; pre-v0.17 files pointed at page_slug
           --     which was ON DELETE SET NULL, so we keep the same nullable
           --     semantic — orphaned files are legal).
@@ -2165,6 +2184,524 @@ export const MIGRATIONS: Migration[] = [
     // when the SCHEMA_SQL replay runs in a transaction.
     sql: `
       ALTER TABLE pages ADD COLUMN IF NOT EXISTS emotional_weight_recomputed_at TIMESTAMPTZ;
+    `,
+  },
+  {
+    version: 45,
+    name: 'facts_hot_memory_v0_31',
+    // v0.31: hot memory layer — real-time working memory queryable across
+    // sessions. Sits alongside `takes` (cold, markdown-mirrored) as the
+    // ephemeral DB-only counterpart. Dream cycle's new `consolidate` phase
+    // promotes facts → takes(kind='fact') overnight; the consolidated_into
+    // pointer keeps facts as the audit trail.
+    //
+    // Schema decisions (from /plan-eng-review):
+    //   - source_id TEXT (sources.id is TEXT — eE2). Per-source isolation;
+    //     cross-brain federation stays agent-side.
+    //   - kind CHECK constraint with 5 values; different decay halflives.
+    //   - visibility column mirrors takes' world-default ACL contract (D21).
+    //   - embedding column dim resolved at migration time from the
+    //     `config.embedding_dimensions` row (matches content_chunks dim) so
+    //     non-OpenAI brains (Voyage, etc.) work — codex F6 fix.
+    //   - HALFVEC preferred (pgvector >= 0.7 needed); falls back to VECTOR
+    //     with stderr warn on older pgvector — codex eE6 fix.
+    //   - 5 partial indexes leading on source_id so every read uses the
+    //     trust boundary as part of the index, not a callback.
+    //   - consolidated_into BIGINT — takes.id is BIGSERIAL.
+    sql: '',
+    handler: async (engine: BrainEngine) => {
+      // Step 1: resolve embedding dim from config table (already populated
+      // by the schema-init __EMBEDDING_DIMS__ replacement on PGLite, or by
+      // the seed config on Postgres). Default to 1536 (OpenAI text-embed-3-large).
+      let embeddingDim = 1536;
+      try {
+        const dimRows = await engine.executeRaw<{ value: string }>(
+          `SELECT value FROM config WHERE key = 'embedding_dimensions'`,
+        );
+        if (dimRows.length > 0) {
+          const parsed = parseInt(dimRows[0].value, 10);
+          if (Number.isFinite(parsed) && parsed > 0 && parsed <= 4096) {
+            embeddingDim = parsed;
+          }
+        }
+      } catch {
+        // No config row yet — fall back to default. Fresh installs hit this
+        // path on first initSchema; that's fine since the schema seeds
+        // the row before subsequent migrations run.
+      }
+
+      // Step 2: pgvector version preflight for HALFVEC support (>=0.7).
+      // PGLite ships a recent pgvector inside its WASM bundle; we still
+      // probe to be honest about the column type.
+      let useHalfvec = false;
+      if (engine.kind === 'postgres') {
+        try {
+          const vrows = await engine.executeRaw<{ extversion: string }>(
+            `SELECT extversion FROM pg_extension WHERE extname = 'vector'`,
+          );
+          if (vrows.length === 0) {
+            throw new Error(
+              `Migration v40 (facts hot memory) requires the pgvector extension. ` +
+              `Install it via\n  CREATE EXTENSION vector;\n` +
+              `then re-run \`gbrain apply-migrations --yes\`.`,
+            );
+          }
+          const v = vrows[0].extversion;
+          const parts = v.split('.');
+          const major = parseInt(parts[0] ?? '0', 10);
+          const minor = parseInt(parts[1] ?? '0', 10);
+          // HALFVEC introduced in pgvector 0.7.0
+          if (major > 0 || (major === 0 && minor >= 7)) {
+            useHalfvec = true;
+          } else {
+            // Fall back to full-precision vector with stderr warning.
+            // eslint-disable-next-line no-console
+            console.warn(
+              `[v40 facts] pgvector ${v} < 0.7 — falling back to VECTOR(${embeddingDim}). ` +
+              `HALFVEC space savings unavailable; functionality otherwise identical. ` +
+              `Upgrade pgvector to 0.7+ to enable HALFVEC.`,
+            );
+          }
+        } catch (err) {
+          // Re-throw the missing-extension error; tolerate other probe failures.
+          if (err instanceof Error && err.message.includes('requires the pgvector')) throw err;
+          // Probe failed for other reason — assume older pgvector and fall back.
+        }
+      } else {
+        // PGLite: bundled pgvector is recent enough for HALFVEC. Use it.
+        useHalfvec = true;
+      }
+
+      const vecType = useHalfvec ? 'HALFVEC' : 'VECTOR';
+      // HNSW operator class must match the column type:
+      //   VECTOR(n)  → vector_cosine_ops
+      //   HALFVEC(n) → halfvec_cosine_ops
+      const opclass = useHalfvec ? 'halfvec_cosine_ops' : 'vector_cosine_ops';
+      // FK to sources is added in a separate ALTER TABLE rather than inline
+      // on the column. Inline `REFERENCES` worked on PGLite but silently
+      // got dropped by postgres.js's `unsafe()` multi-statement path on
+      // Postgres in the v0.31 e2e run (table created without FK; CASCADE
+      // delete didn't fire). Splitting the FK declaration out makes the
+      // intent explicit and idempotent: the named constraint either
+      // exists or doesn't, and the ALTER is a no-op on re-runs.
+      const factsDDL = `
+        CREATE TABLE IF NOT EXISTS facts (
+          id                BIGSERIAL PRIMARY KEY,
+          source_id         TEXT        NOT NULL DEFAULT 'default',
+          entity_slug       TEXT,
+          fact              TEXT        NOT NULL,
+          kind              TEXT        NOT NULL DEFAULT 'fact'
+                            CHECK (kind IN ('event','preference','commitment','belief','fact')),
+          visibility        TEXT        NOT NULL DEFAULT 'private'
+                            CHECK (visibility IN ('private','world')),
+          notability        TEXT        NOT NULL DEFAULT 'medium'
+                            CHECK (notability IN ('high','medium','low')),
+          context           TEXT,
+          valid_from        TIMESTAMPTZ NOT NULL DEFAULT now(),
+          valid_until       TIMESTAMPTZ,
+          expired_at        TIMESTAMPTZ,
+          superseded_by     BIGINT      REFERENCES facts(id),
+          consolidated_at   TIMESTAMPTZ,
+          consolidated_into BIGINT,
+          source            TEXT        NOT NULL,
+          source_session    TEXT,
+          confidence        REAL        NOT NULL DEFAULT 1.0
+                            CHECK (confidence BETWEEN 0 AND 1),
+          embedding         ${vecType}(${embeddingDim}),
+          embedded_at       TIMESTAMPTZ,
+          created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+          -- v0.32.2 (migration v51): fence round-trip columns. Both nullable
+          -- because pre-v0.32 rows didn't have them; the v0_32_2 orchestrator
+          -- backfills via fence-append. New rows from the markdown-first
+          -- runFactsBackstop/runFactsPipeline paths populate them at insert
+          -- time. The partial unique index below enforces (source_id,
+          -- source_markdown_slug, row_num) uniqueness only once row_num is
+          -- set, so legacy NULL rows don't collide with each other or block
+          -- the backfill.
+          row_num               INTEGER,
+          source_markdown_slug  TEXT
+        );
+
+        DO $$ BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conname = 'facts_source_id_fkey'
+              AND conrelid = 'facts'::regclass
+          ) THEN
+            ALTER TABLE facts
+              ADD CONSTRAINT facts_source_id_fkey
+              FOREIGN KEY (source_id) REFERENCES sources(id) ON DELETE CASCADE;
+          END IF;
+        END $$;
+
+        CREATE INDEX IF NOT EXISTS idx_facts_entity_active
+          ON facts(source_id, entity_slug, valid_from DESC)
+          WHERE expired_at IS NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_facts_session
+          ON facts(source_id, source_session, created_at DESC)
+          WHERE expired_at IS NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_facts_since
+          ON facts(source_id, created_at DESC)
+          WHERE expired_at IS NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_facts_unconsolidated
+          ON facts(source_id, entity_slug)
+          WHERE consolidated_at IS NULL AND expired_at IS NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_facts_embedding_hnsw
+          ON facts USING hnsw (embedding ${opclass})
+          WHERE embedding IS NOT NULL AND expired_at IS NULL;
+      `;
+
+      await engine.runMigration(40, factsDDL);
+
+      // Step 3: enable RLS on Postgres when role has BYPASSRLS (v24/v29 pattern).
+      // PGLite has no RLS engine.
+      if (engine.kind === 'postgres') {
+        await engine.runMigration(40, `
+          DO $$
+          DECLARE
+            has_bypass BOOLEAN;
+          BEGIN
+            SELECT rolbypassrls INTO has_bypass FROM pg_roles WHERE rolname = current_user;
+            IF has_bypass THEN
+              ALTER TABLE facts ENABLE ROW LEVEL SECURITY;
+            END IF;
+          END $$;
+        `);
+      }
+    },
+  },
+  {
+    version: 46,
+    name: 'mcp_request_log_params_jsonb_normalize',
+    idempotent: true,
+    // v0.31.3 wave (D-codex-2 / D1): mcp_request_log.params is JSONB, but
+    // pre-v0.31.3 serve-http.ts wrote `JSON.stringify(...)` strings into it
+    // via the postgres.js template tag's loose typing. The column was
+    // technically JSONB but stored as a JSON-encoded string, so reads via
+    // `params->>'op'` returned the encoded string '"search"' instead of
+    // 'search'. The /admin/api/requests endpoint returned both shapes raw
+    // to the SPA depending on row age.
+    //
+    // The v0.31.3 commit re-routes those INSERTs through executeRawJsonb,
+    // which writes real objects. This one-shot UPDATE lifts existing
+    // string-shaped rows up to objects so the read side sees one
+    // consistent shape. Idempotent: subsequent runs find no rows where
+    // jsonb_typeof = 'string' and the UPDATE is a no-op.
+    //
+    // `params #>> '{}'` extracts the underlying string at the top level,
+    // then ::jsonb re-parses it as JSON. The `WHERE` filter guards against
+    // running on already-object rows AND limits the unwrap to strings that
+    // start with `{` (object-shaped) so a malformed legacy string can't
+    // abort the migration.
+    sql: `
+      UPDATE mcp_request_log
+        SET params = (params #>> '{}')::jsonb
+        WHERE jsonb_typeof(params) = 'string'
+          AND params #>> '{}' LIKE '{%';
+    `,
+  },
+  {
+    version: 47,
+    name: 'facts_notability_alter',
+    // v0.31.2 (B2 ship-blocker fix). Renumbered from v46 → v47 after the
+    // merge from master picked up v0.31.3's mcp_request_log_params_jsonb_normalize
+    // at v46. facts.notability column shipped via v45's inline CREATE TABLE
+    // on fresh installs, but every brain that ran v45 BEFORE notability
+    // landed in v45's blob is now missing the column. INSERT crashes with
+    // "column does not exist" on first sync after upgrade.
+    //
+    // This migration is the ALTER counterpart for those existing brains.
+    // Idempotent under all states:
+    //   - Fresh install (v45 already added column): ADD COLUMN IF NOT EXISTS
+    //     no-ops; named CHECK probe finds existing constraint → skip.
+    //   - Old brain (no column): ADD COLUMN adds it with NOT NULL DEFAULT;
+    //     named CHECK probe finds nothing → adds CHECK.
+    //   - Partial state (column exists, no CHECK): ADD COLUMN no-ops;
+    //     CHECK probe adds the named constraint.
+    //
+    // CHECK constraint is named `facts_notability_check` (named, not autogen)
+    // so the idempotency probe can find it deterministically. If v45 inline
+    // already created an autogen CHECK with identical semantics, the named
+    // one is additive and non-conflicting (Postgres allows multiple CHECKs
+    // covering the same predicate).
+    //
+    // Both engines run the same SQL — PGLite is real Postgres in WASM and
+    // supports DO $$ blocks. PGLite users with older persistent brains hit
+    // the same bug.
+    sql: `
+      ALTER TABLE facts ADD COLUMN IF NOT EXISTS notability TEXT NOT NULL DEFAULT 'medium';
+
+      DO $$ BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'facts_notability_check'
+            AND conrelid = 'facts'::regclass
+        ) THEN
+          ALTER TABLE facts ADD CONSTRAINT facts_notability_check
+            CHECK (notability IN ('high','medium','low'));
+        END IF;
+      END $$;
+    `,
+  },
+  {
+    version: 48,
+    name: 'takes_weight_round_to_grid',
+    // v0.32.0 — Takes v2 wave (renumbered from v46 → v48 after merging master's
+    // v0.31.3 wave which claimed v46 with mcp_request_log_params_jsonb_normalize).
+    // Backfill the weight column to the 0.05 grid that v0.31's engine layer
+    // enforces on insert (PR #795). Cross-modal eval over 100K production
+    // takes flagged 0.74, 0.82-style values as false precision; the engine
+    // now rounds new inserts to the grid, but pre-v0.32 rows still carry the
+    // old precision and bias every query that reads weight (search ranking,
+    // scorecard, calibration math).
+    //
+    // What `transaction: false` actually buys (codex review #2 correction):
+    // it frees the migration runner from holding a long transaction across
+    // the UPDATE so other gbrain processes (workers, MCP queries) can
+    // interleave. It does NOT enable mid-statement resume — a single SQL
+    // statement either completes or rolls back.
+    //
+    // Idempotency: the WHERE clause re-evaluates each row. After the first
+    // complete pass every row is on-grid; a second invocation of the
+    // migration is a zero-row UPDATE.
+    //
+    // The IS NOT NULL guard is cheap insurance against any stale schema
+    // where weight was nullable; current schema (v28+) has NOT NULL.
+    sql: `
+      -- Tolerance-based comparison. weight is stored as REAL (float32), which
+      -- has ~1e-7 representation noise. The 0.05 grid spacing is 5e-2. Any
+      -- value with abs(weight - on_grid) > 1e-3 is genuinely off-grid; below
+      -- that, the difference is float32 noise from prior round-trips and
+      -- re-writing it would only re-introduce the same noise, not converge.
+      -- (The naive "weight <> ROUND(...)" form fires every time because
+      -- mixed REAL/NUMERIC comparison promotes weight to DOUBLE PRECISION
+      -- first, surfacing the 1e-7 noise as inequality.)
+      UPDATE takes
+         SET weight = (ROUND(weight::numeric * 20) / 20)::real
+       WHERE weight IS NOT NULL
+         AND abs(weight::numeric - ROUND(weight::numeric * 20) / 20) > 0.001;
+    `,
+    transaction: false,
+  },
+  {
+    version: 49,
+    name: 'eval_takes_quality_runs',
+    // v0.32 — Takes v2 wave (EXP-5). Renumbered from v47 → v49 after merging
+    // master's v0.31.3 wave (v46 → mcp_request_log_params_jsonb_normalize).
+    //
+    // DB-authoritative store for the takes-quality eval CLI's receipts.
+    // Codex review #6 corrected the original two-phase plan (split-brain
+    // reconciliation gap) — DB row is the source of truth, the disk file
+    // is a best-effort artifact.
+    //
+    // 4-sha unique key (corpus, prompt, model_set, rubric) so:
+    //   - Re-running the same run is idempotent (ON CONFLICT DO NOTHING).
+    //   - A future rubric tweak produces a different rubric_sha8 → distinct
+    //     row → trend mode segregates by rubric_version (codex review #3).
+    //
+    // receipt_json carries the full receipt blob so `replay` can reconstruct
+    // when the disk artifact is missing (DB-authoritative replay path).
+    //
+    // Index `(rubric_version, created_at DESC)` matches the trend query
+    // shape: ORDER BY created_at DESC LIMIT N filtered by rubric_version.
+    sql: `
+      CREATE TABLE IF NOT EXISTS eval_takes_quality_runs (
+        id                    BIGSERIAL    PRIMARY KEY,
+        receipt_sha8_corpus   TEXT         NOT NULL,
+        receipt_sha8_prompt   TEXT         NOT NULL,
+        receipt_sha8_models   TEXT         NOT NULL,
+        receipt_sha8_rubric   TEXT         NOT NULL,
+        rubric_version        TEXT         NOT NULL,
+        verdict               TEXT         NOT NULL CHECK (verdict IN ('pass','fail','inconclusive')),
+        overall_score         REAL         NOT NULL,
+        dim_scores            JSONB        NOT NULL,
+        cost_usd              REAL         NOT NULL,
+        receipt_json          JSONB        NOT NULL,
+        receipt_disk_path     TEXT,
+        created_at            TIMESTAMPTZ  NOT NULL DEFAULT now(),
+        UNIQUE (receipt_sha8_corpus, receipt_sha8_prompt, receipt_sha8_models, receipt_sha8_rubric)
+      );
+      CREATE INDEX IF NOT EXISTS eval_takes_quality_runs_trend_idx
+        ON eval_takes_quality_runs (rubric_version, created_at DESC);
+    `,
+  },
+  {
+    version: 50,
+    name: 'ingest_log_source_id',
+    // v0.31.2 (codex P1 #3). Renumbered from v47 → v50 after the merge from
+    // master picked up v0.31.3's v46 + the takes v2 wave's v48 + v49.
+    //
+    // facts:absorb logging (commit 13 + doctor's facts_extraction_health
+    // check in commit 12) needs source_id on ingest_log so multi-source
+    // brains can scope failure counts per source. Pre-fix the column doesn't
+    // exist; the schema.sql header even calls it out: "NOTE (v0.18.0 Step 1):
+    // ingest_log.source_id is NOT added yet — lands in v17 alongside the
+    // sync rewrite." Three years on, sync.ts writes ingest_log without
+    // source_id and doctor only checks 'default'. This migration adds the
+    // column + backfills existing rows to 'default' via NOT NULL DEFAULT.
+    //
+    // Idempotent under all states (matches v47's shape):
+    //   - Fresh install: ALTER no-ops on IF NOT EXISTS.
+    //   - Old brain (no column): ALTER adds it with NOT NULL DEFAULT 'default';
+    //     existing rows inherit the default.
+    //   - Re-run after success: IF NOT EXISTS short-circuits.
+    //
+    // Both engines run the same SQL; ingest_log is engine-agnostic.
+    sql: `
+      ALTER TABLE ingest_log ADD COLUMN IF NOT EXISTS source_id TEXT NOT NULL DEFAULT 'default';
+
+      CREATE INDEX IF NOT EXISTS idx_ingest_log_source_type_created
+        ON ingest_log (source_id, source_type, created_at DESC);
+    `,
+  },
+  {
+    version: 51,
+    name: 'facts_fence_columns',
+    // v0.32.2: facts join the system-of-record invariant. Markdown fences on
+    // entity pages become canonical; the facts table becomes a derived index.
+    // The fence parser keys each row by `row_num` (monotonic, append-only) and
+    // ties it back to the page it lives on via `source_markdown_slug`.
+    //
+    // Two ADD COLUMN IF NOT EXISTS + one partial UNIQUE index. ALTERs are
+    // metadata-only on PG 11+ and PGLite because the columns are NULL-DEFAULT
+    // (no rewrite). Pre-v51 rows keep NULL until the v0_32_2 orchestrator
+    // backfills them from the entity page's `## Facts` fence.
+    //
+    // Idempotent under all states (matches v50 shape):
+    //   - Fresh install: the v40 CREATE TABLE block already includes the
+    //     columns (post-v0.32.2 source); these ALTERs no-op on IF NOT EXISTS.
+    //   - v0.31.x brain mid-upgrade: ALTERs add the columns; existing rows
+    //     have NULL until backfill.
+    //   - Re-run after success: ALTERs and index creation both short-circuit.
+    //
+    // Partial UNIQUE rationale: legacy NULL row_num rows must not collide
+    // (multiple v0.31 facts about the same entity coexist before backfill).
+    // The `WHERE row_num IS NOT NULL` clause makes the constraint inert for
+    // legacy rows and fully enforced once the orchestrator assigns row_nums.
+    //
+    // Both engines run the same SQL; facts is engine-agnostic at the column
+    // level. The partial-index syntax is supported by both Postgres and
+    // PGLite. (Verified against migration v48's idx_facts_unconsolidated
+    // partial-index precedent at line 2339.)
+    sql: `
+      ALTER TABLE facts ADD COLUMN IF NOT EXISTS row_num              INTEGER;
+      ALTER TABLE facts ADD COLUMN IF NOT EXISTS source_markdown_slug TEXT;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_facts_fence_key
+        ON facts (source_id, source_markdown_slug, row_num)
+        WHERE row_num IS NOT NULL;
+    `,
+  },
+  {
+    version: 52,
+    name: 'eval_contradictions_cache',
+    // v0.32.6 — P2 persistent judge cache for the contradiction probe.
+    //
+    // Composite primary key includes prompt_version + truncation_policy
+    // (Codex outside-voice fix). Without these, a prompt edit would silently
+    // serve stale verdicts to consumers. The cache key is the FULL
+    // configuration that produced the verdict; bumping any component
+    // invalidates prior entries cleanly.
+    //
+    // TTL via expires_at — readers can WHERE expires_at > now() to ignore
+    // stale rows; an explicit DELETE WHERE expires_at <= now() sweep runs
+    // periodically (lives in cache.ts orchestration, not here).
+    //
+    // verdict JSONB carries the full JudgeVerdict shape (contradicts,
+    // severity, axis, confidence, resolution_kind) so a cache hit is a
+    // complete answer without needing a second column.
+    //
+    // Idempotent across PGLite and Postgres; engine-agnostic DDL.
+    sql: `
+      CREATE TABLE IF NOT EXISTS eval_contradictions_cache (
+        chunk_a_hash       TEXT         NOT NULL,
+        chunk_b_hash       TEXT         NOT NULL,
+        model_id           TEXT         NOT NULL,
+        prompt_version     TEXT         NOT NULL,
+        truncation_policy  TEXT         NOT NULL,
+        verdict            JSONB        NOT NULL,
+        created_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
+        expires_at         TIMESTAMPTZ  NOT NULL,
+        PRIMARY KEY (chunk_a_hash, chunk_b_hash, model_id, prompt_version, truncation_policy)
+      );
+      CREATE INDEX IF NOT EXISTS eval_contradictions_cache_expires_idx
+        ON eval_contradictions_cache (expires_at);
+    `,
+  },
+  {
+    version: 53,
+    name: 'eval_contradictions_runs',
+    // v0.32.6 — M5 time-series tracking for the contradiction probe.
+    //
+    // One row per `gbrain eval suspected-contradictions` run. The headline
+    // numbers (queries_evaluated, with_contradiction, total_flagged) plus
+    // Wilson 95% CI bounds enable `gbrain eval suspected-contradictions
+    // trend [--days N]` to plot brain consistency over time.
+    //
+    // report_json carries the full ProbeReport for replay/inspection.
+    // source_tier_breakdown is also surfaced as a top-level JSONB column
+    // so trend queries can group by tier without parsing the full report.
+    //
+    // No FK to other tables: this is an append-only metrics log, not a
+    // relational record. Trend reads filter on ran_at.
+    //
+    // Idempotent across PGLite and Postgres.
+    sql: `
+      CREATE TABLE IF NOT EXISTS eval_contradictions_runs (
+        run_id                       TEXT         PRIMARY KEY,
+        ran_at                       TIMESTAMPTZ  NOT NULL DEFAULT now(),
+        schema_version               INTEGER      NOT NULL DEFAULT 1,
+        judge_model                  TEXT         NOT NULL,
+        prompt_version               TEXT         NOT NULL,
+        queries_evaluated            INTEGER      NOT NULL,
+        queries_with_contradiction   INTEGER      NOT NULL,
+        total_contradictions_flagged INTEGER      NOT NULL,
+        wilson_ci_lower              REAL         NOT NULL,
+        wilson_ci_upper              REAL         NOT NULL,
+        judge_errors_total           INTEGER      NOT NULL,
+        cost_usd_total               REAL         NOT NULL,
+        duration_ms                  INTEGER      NOT NULL,
+        source_tier_breakdown        JSONB        NOT NULL,
+        report_json                  JSONB        NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS eval_contradictions_runs_ran_at_idx
+        ON eval_contradictions_runs (ran_at DESC);
+    `,
+  },
+  {
+    version: 54,
+    name: 'cjk_wave_pages_chunker_version_and_source_path',
+    // v0.32.7 CJK fix wave. Two new columns on `pages` so the post-upgrade
+    // reindex sweep can find markdown pages built by the old chunker AND so
+    // sync's delete/rename code can resolve frontmatter-fallback slugs by
+    // path (CJK files where path → slug is non-derivable).
+    //
+    //   chunker_version: bumped to 2 in this release. New imports populate
+    //     it; existing rows inherit DEFAULT 1. `gbrain reindex --markdown`
+    //     walks `WHERE chunker_version < 2 AND page_kind = 'markdown'`
+    //     and re-imports each, bumping the column.
+    //
+    //   source_path: import-time repo-relative path. Lets sync's delete/
+    //     rename resolve fallback slugs (`小米.md` w/ frontmatter slug →
+    //     non-path-derivable). NULL for pre-migration rows; populated on
+    //     next import / reindex.
+    //
+    // Both columns engine-agnostic. Partial indexes scope to the rows
+    // we actually query (markdown-only chunker_version; non-NULL source_path).
+    idempotent: true,
+    sql: `
+      ALTER TABLE pages ADD COLUMN IF NOT EXISTS chunker_version SMALLINT NOT NULL DEFAULT 1;
+      ALTER TABLE pages ADD COLUMN IF NOT EXISTS source_path TEXT;
+
+      CREATE INDEX IF NOT EXISTS pages_chunker_version_idx
+        ON pages (chunker_version) WHERE page_kind = 'markdown';
+
+      CREATE INDEX IF NOT EXISTS pages_source_path_idx
+        ON pages (source_path) WHERE source_path IS NOT NULL;
     `,
   },
 ];
