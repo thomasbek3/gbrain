@@ -159,6 +159,8 @@ export function resolveSkillsDir(flags: Flags): {
   const sourceLabel = {
     env_explicit: '$GBRAIN_SKILLS_DIR (explicit operator override)',
     repo_root: 'repo root skills/',
+    hermes_workspace_env: '$HERMES_WORKSPACE/skills',
+    hermes_workspace_env_root: '$HERMES_WORKSPACE (AGENTS.md at workspace root)',
     openclaw_workspace_env: '$OPENCLAW_WORKSPACE/skills',
     openclaw_workspace_env_root: '$OPENCLAW_WORKSPACE (AGENTS.md at workspace root)',
     openclaw_workspace_home: '~/.openclaw/workspace/skills',
