@@ -969,6 +969,21 @@ async function handleCliOnly(command: string, args: string[]) {
     }
   }
 
+  // Commands with their own engine lifecycle must run before the generic
+  // connectEngine() below. Otherwise local PGLite can self-deadlock: the parent
+  // CLI holds a connection, then the subcommand opens its own engine and waits
+  // on the same lock. This was observed locally after the v0.33.1 update.
+  if (command === 'reindex-frontmatter') {
+    const { reindexFrontmatterCli } = await import('./commands/reindex-frontmatter.ts');
+    await reindexFrontmatterCli(args);
+    return;
+  }
+  if (command === 'backfill') {
+    const { runBackfillCommand } = await import('./commands/backfill.ts');
+    await runBackfillCommand(args);
+    return;
+  }
+
   // All remaining CLI-only commands need a DB connection
   const engine = await connectEngine();
   try {
