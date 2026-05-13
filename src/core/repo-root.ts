@@ -26,6 +26,9 @@ export function findRepoRoot(startDir: string = process.cwd()): string | null {
 /**
  * Where auto-detect found the skills directory.
  *   - `env_explicit`                 — $GBRAIN_SKILLS_DIR (operator override; v0.31.7)
+ *   - `hermes_workspace_env`         — $HERMES_WORKSPACE/skills
+ *   - `hermes_workspace_env_root`    — $HERMES_WORKSPACE/ (AGENTS.md at
+ *                                      workspace root; skills in subdir)
  *   - `openclaw_workspace_env`       — $OPENCLAW_WORKSPACE/skills
  *   - `openclaw_workspace_env_root`  — $OPENCLAW_WORKSPACE/ (AGENTS.md at
  *                                      workspace root; skills in subdir)
@@ -38,6 +41,8 @@ export function findRepoRoot(startDir: string = process.cwd()): string | null {
  */
 export type SkillsDirSource =
   | 'env_explicit'
+  | 'hermes_workspace_env'
+  | 'hermes_workspace_env_root'
   | 'openclaw_workspace_env'
   | 'openclaw_workspace_env_root'
   | 'openclaw_workspace_home'
@@ -83,8 +88,8 @@ function resolveWorkspaceSkillsDir(
 /**
  * Auto-detect the skills directory. Priority (v0.31.7 read+write-safe order):
  *   0. $GBRAIN_SKILLS_DIR explicit operator override (any caller)
- *   1. $OPENCLAW_WORKSPACE when explicitly set (env > repo-root walk)
- *   2. ~/.openclaw/workspace/ (user's default OpenClaw deployment)
+ *   1. $HERMES_WORKSPACE when explicitly set (env > repo-root walk)
+ *   2. $OPENCLAW_WORKSPACE when explicitly set (compatibility alias)
  *   3. findRepoRoot() walk from cwd (gbrain's own repo)
  *   4. ./skills fallback (dev scratch, fixtures)
  *
@@ -94,7 +99,7 @@ function resolveWorkspaceSkillsDir(
  * about implicit fallback to install-path when no explicit signal is set.
  *
  * The prior order put `findRepoRoot` first, which meant
- * `export OPENCLAW_WORKSPACE=...; gbrain check-resolvable` run from
+ * `export HERMES_WORKSPACE=...; gbrain check-resolvable` run from
  * inside the gbrain repo silently shadowed the env var by walking up
  * to gbrain's own skills/. Explicit env should win. Unset env → behavior
  * is unchanged from before.
@@ -125,7 +130,20 @@ export function autoDetectSkillsDir(
     // Fall through — invalid env override doesn't crash, lets lower tiers try.
   }
 
-  // 1. $OPENCLAW_WORKSPACE wins when explicitly set.
+  // 1. $HERMES_WORKSPACE wins when explicitly set (Thomas/Hermes default).
+  if (env.HERMES_WORKSPACE) {
+    const workspace = isAbsolute(env.HERMES_WORKSPACE)
+      ? env.HERMES_WORKSPACE
+      : resolvePath(startDir, env.HERMES_WORKSPACE);
+    const resolved = resolveWorkspaceSkillsDir(
+      workspace,
+      'hermes_workspace_env',
+      'hermes_workspace_env_root',
+    );
+    if (resolved) return resolved;
+  }
+
+  // 2. $OPENCLAW_WORKSPACE compatibility when explicitly set.
   if (env.OPENCLAW_WORKSPACE) {
     const workspace = isAbsolute(env.OPENCLAW_WORKSPACE)
       ? env.OPENCLAW_WORKSPACE
@@ -134,17 +152,6 @@ export function autoDetectSkillsDir(
       workspace,
       'openclaw_workspace_env',
       'openclaw_workspace_env_root',
-    );
-    if (resolved) return resolved;
-  }
-
-  // 2. ~/.openclaw/workspace as the default user-level OpenClaw deployment.
-  if (env.HOME) {
-    const workspace = join(env.HOME, '.openclaw', 'workspace');
-    const resolved = resolveWorkspaceSkillsDir(
-      workspace,
-      'openclaw_workspace_home',
-      'openclaw_workspace_home_root',
     );
     if (resolved) return resolved;
   }
