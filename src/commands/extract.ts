@@ -281,9 +281,15 @@ export function extractTimelineFromContent(content: string, slug: string): Extra
     entries.push(entry);
   }
 
+  // Back-compat: older examples used `- **DATE** | Source — Summary`.
+  // Strip those lines before the canonical parser so they are not also read as
+  // `Summary = "Source — Summary"` entries.
+  const legacyBulletPattern = /^-\s+\*\*(\d{4}-\d{2}-\d{2})\*\*\s*\|\s*(.+?)\s*[—–-]\s*(.+)$/gm;
+  const canonicalContent = content.replace(legacyBulletPattern, '');
+
   // Canonical parser shared with DB extraction. Supports Obsidian/GBrain lines
   // such as `- **YYYY-MM-DD** | Summary` and multi-line details.
-  for (const entry of parseTimelineEntries(content)) {
+  for (const entry of parseTimelineEntries(canonicalContent)) {
     push({
       slug,
       date: entry.date,
@@ -293,10 +299,8 @@ export function extractTimelineFromContent(content: string, slug: string): Extra
     });
   }
 
-  // Back-compat: older examples used `- **DATE** | Source — Summary`.
-  const bulletPattern = /^-\s+\*\*(\d{4}-\d{2}-\d{2})\*\*\s*\|\s*(.+?)\s*[—–-]\s*(.+)$/gm;
   let match;
-  while ((match = bulletPattern.exec(content)) !== null) {
+  while ((match = legacyBulletPattern.exec(content)) !== null) {
     push({ slug, date: match[1], source: match[2].trim(), summary: match[3].trim() });
   }
 

@@ -99,7 +99,7 @@ export const xHandleToTweetResolver: Resolver<XHandleToTweetInput, XHandleToTwee
       tweet_id: { type: 'string' },
       text: { type: 'string' },
       created_at: { type: 'string', format: 'date-time' },
-      candidates: { type: 'array' },
+      candidates: { type: 'array', items: { type: 'object' } },
     },
     required: ['candidates'],
   },

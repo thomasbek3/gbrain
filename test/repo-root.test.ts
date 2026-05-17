@@ -116,7 +116,7 @@ describe('findRepoRoot', () => {
     expect(found.source).toBe('repo_root');
   });
 
-  it('W1: AGENTS.md at skills dir is accepted (Hermes skills-subdir variant)', () => {
+  it('W1: AGENTS.md at skills dir is accepted (agent workspace skills-subdir variant)', () => {
     const workspace = scratch();
     const skillsDir = join(workspace, 'skills');
     mkdirSync(skillsDir, { recursive: true });
@@ -130,7 +130,7 @@ describe('findRepoRoot', () => {
     expect(found.source).toBe('hermes_workspace_env');
   });
 
-  it('W1: AGENTS.md at workspace root (Hermes/legacy workspace-root layout)', () => {
+  it('W1: AGENTS.md at workspace root (agent/legacy workspace-root layout)', () => {
     // The reference legacy deployment places AGENTS.md at
     // workspace/AGENTS.md, with skills in workspace/skills/. Auto-detect
     // must find the skills dir and flag this as the workspace-root variant.

@@ -377,7 +377,8 @@ describe('startup warning for recipes missing max_batch_tokens', () => {
     const missingCaps = listRecipes().filter(r =>
       r.id !== 'openai' &&
       r.touchpoints.embedding &&
-      r.touchpoints.embedding.max_batch_tokens === undefined,
+      r.touchpoints.embedding.max_batch_tokens === undefined &&
+      r.touchpoints.embedding.no_batch_cap !== true,
     );
     expect(missingCaps.map(r => r.id)).toEqual([]);
 

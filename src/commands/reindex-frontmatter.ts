@@ -55,7 +55,7 @@ async function countAffected(
   const params: unknown[] = [];
   if (slugPrefix) {
     params.push(slugPrefix.replace(/[\\%_]/g, (c) => '\\' + c) + '%');
-    where.push(`slug LIKE $${params.length} ESCAPE '\\\\'`);
+    where.push(`slug LIKE $${params.length} ESCAPE '\\'`);
   }
   if (sourceId) {
     params.push(sourceId);

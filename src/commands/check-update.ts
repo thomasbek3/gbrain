@@ -58,6 +58,25 @@ async function fetchLatestRelease(): Promise<{ tag: string; published_at: string
   }
 }
 
+async function fetchLatestPackageVersion(): Promise<{ tag: string; published_at: string; url: string } | null> {
+  try {
+    const res = await fetch('https://raw.githubusercontent.com/garrytan/gbrain/master/package.json', {
+      headers: { 'User-Agent': `gbrain/${VERSION}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const data = await res.json() as { version?: unknown };
+    if (typeof data.version !== 'string' || !parseSemver(data.version)) return null;
+    return {
+      tag: data.version,
+      published_at: '',
+      url: 'https://github.com/garrytan/gbrain',
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function fetchChangelog(currentVersion: string, latestVersion: string): Promise<string> {
   try {
     const res = await fetch('https://raw.githubusercontent.com/garrytan/gbrain/master/CHANGELOG.md', {
@@ -127,7 +146,7 @@ export async function runCheckUpdate(args: string[]) {
   const method = detectInstallMethod();
   const upgradeCmd = upgradeCommandForMethod(method);
 
-  const release = await fetchLatestRelease();
+  const release = await fetchLatestRelease() ?? await fetchLatestPackageVersion();
 
   if (!release) {
     if (json) {

@@ -40,12 +40,14 @@ const AUTO_SUFFIX_PATTERNS = ['/_index', '/log'];
 /** Page slugs that are pseudo-pages by convention */
 const PSEUDO_SLUGS = new Set(['_atlas', '_index', '_stats', '_orphans', '_scratch', 'claude']);
 
-/** Slug segment that marks raw sources */
+/** Slug segment/prefix that marks raw sources */
 const RAW_SEGMENT = '/raw/';
 
 /** Slug prefixes where no inbound links is expected */
 const DENY_PREFIXES = [
+  'raw/',
   'output/',
+  'outputs/',
   'dashboards/',
   'scripts/',
   'templates/',
@@ -71,7 +73,7 @@ export function shouldExclude(slug: string): boolean {
   }
 
   // Raw source slugs
-  if (slug.includes(RAW_SEGMENT)) return true;
+  if (slug.startsWith('raw/') || slug.includes(RAW_SEGMENT)) return true;
 
   // Deny-prefix slugs
   for (const prefix of DENY_PREFIXES) {

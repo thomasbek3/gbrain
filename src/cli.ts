@@ -88,6 +88,13 @@ async function main() {
   }
 
   // CLI-only commands
+  // `search` is both a legacy operation (`gbrain search <query>`) and the
+  // v0.32.3 search-mode dashboard namespace (`gbrain search modes|stats|tune`).
+  // Route only the dashboard subcommands here so keyword search stays intact.
+  if (command === 'search' && ['modes', 'stats', 'tune'].includes(subArgs[0] || '')) {
+    await handleCliOnly(command, subArgs);
+    return;
+  }
   if (CLI_ONLY.has(command)) {
     await handleCliOnly(command, subArgs);
     return;

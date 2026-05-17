@@ -3,7 +3,9 @@ import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, chmodSync }
 import { join } from 'path';
 import { tmpdir } from 'os';
 import {
-  GIT_SSRF_FLAGS,
+  GIT_CLONE_SSRF_FLAGS,
+  GIT_CONFIG_SSRF_FLAGS,
+  GIT_PULL_SSRF_FLAGS,
   parseRemoteUrl,
   RemoteUrlError,
   cloneRepo,
@@ -75,19 +77,27 @@ beforeEach(() => {
 const fakePath = (): string => `${FAKE_GIT_DIR}:${process.env.PATH ?? ''}`;
 
 // ---------------------------------------------------------------------------
-// GIT_SSRF_FLAGS — pinned shape (snapshot test). If a future flag is added,
+// Git SSRF flags — pinned shape (snapshot test). If a future flag is added,
 // update the expected list here AND verify both cloneRepo + pullRepo pick it
-// up via the GIT_SSRF_FLAGS spread (the codex finding that motivated this).
+// up via the shared config spread (the codex finding that motivated this).
 // ---------------------------------------------------------------------------
 
-describe('GIT_SSRF_FLAGS', () => {
-  test('exact shape — codex SSRF lockdown', () => {
-    expect([...GIT_SSRF_FLAGS]).toEqual([
+describe('git SSRF flags', () => {
+  test('exact shape — shared config lockdown', () => {
+    expect([...GIT_CONFIG_SSRF_FLAGS]).toEqual([
       '-c', 'http.followRedirects=false',
       '-c', 'protocol.file.allow=never',
       '-c', 'protocol.ext.allow=never',
+    ]);
+  });
+  test('clone blocks submodules with clone-safe argv', () => {
+    expect([...GIT_CLONE_SSRF_FLAGS]).toEqual([
+      ...GIT_CONFIG_SSRF_FLAGS,
       '--no-recurse-submodules',
     ]);
+  });
+  test('pull keeps only git -c config flags before the pull verb', () => {
+    expect([...GIT_PULL_SSRF_FLAGS]).toEqual([...GIT_CONFIG_SSRF_FLAGS]);
   });
 });
 
@@ -220,7 +230,7 @@ describe('parseRemoteUrl — CGNAT 100.64/10 (Tailscale)', () => {
 // ---------------------------------------------------------------------------
 
 describe('cloneRepo', () => {
-  test('happy path: invokes git with GIT_SSRF_FLAGS + --depth=1 + url + dest', async () => {
+  test('happy path: invokes git with clone SSRF flags + --depth=1 + url + dest', async () => {
     const dest = join(FAKE_GIT_DIR, 'clone-target');
     rmSync(dest, { recursive: true, force: true });
     await withEnv({ PATH: fakePath() }, async () => {
@@ -230,7 +240,7 @@ describe('cloneRepo', () => {
     expect(calls.length).toBe(1);
     const argv = calls[0];
     // Pin the SSRF flags before the 'clone' verb (codex Q2 invariant).
-    expect(argv.slice(0, GIT_SSRF_FLAGS.length)).toEqual([...GIT_SSRF_FLAGS]);
+    expect(argv.slice(0, GIT_CLONE_SSRF_FLAGS.length)).toEqual([...GIT_CLONE_SSRF_FLAGS]);
     expect(argv).toContain('clone');
     expect(argv).toContain('--depth=1');
     expect(argv).toContain('https://example.com/repo');
@@ -297,7 +307,7 @@ describe('cloneRepo', () => {
 // ---------------------------------------------------------------------------
 
 describe('pullRepo', () => {
-  test('happy path: invokes git -C path with GIT_SSRF_FLAGS + pull --ff-only', async () => {
+  test('happy path: invokes git -C path with config SSRF flags + pull --ff-only', async () => {
     const repo = join(FAKE_GIT_DIR, 'pull-target');
     mkdirSync(repo, { recursive: true });
     await withEnv({ PATH: fakePath() }, async () => {
@@ -306,9 +316,12 @@ describe('pullRepo', () => {
     const argv = readArgvLog()[0];
     expect(argv[0]).toBe('-C');
     expect(argv[1]).toBe(repo);
-    expect(argv.slice(2, 2 + GIT_SSRF_FLAGS.length)).toEqual([...GIT_SSRF_FLAGS]);
+    expect(argv.slice(2, 2 + GIT_PULL_SSRF_FLAGS.length)).toEqual([...GIT_PULL_SSRF_FLAGS]);
     expect(argv).toContain('pull');
     expect(argv).toContain('--ff-only');
+    expect(argv).toContain('--recurse-submodules=no');
+    expect(argv.indexOf('--recurse-submodules=no')).toBeGreaterThan(argv.indexOf('pull'));
+    expect(argv.indexOf('--no-recurse-submodules')).toBe(-1);
     rmSync(repo, { recursive: true, force: true });
   });
 

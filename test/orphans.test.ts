@@ -47,11 +47,16 @@ describe('shouldExclude', () => {
   });
 
   test('excludes raw source slugs', () => {
+    expect(shouldExclude('raw/apollo-ops/slack-daily-brief')).toBe(true);
     expect(shouldExclude('companies/acme/raw/crustdata')).toBe(true);
   });
 
   test('excludes deny-prefix: output/', () => {
     expect(shouldExclude('output/2026-q1')).toBe(true);
+  });
+
+  test('excludes deny-prefix: outputs/', () => {
+    expect(shouldExclude('outputs/health-check-2026-05-01')).toBe(true);
   });
 
   test('excludes deny-prefix: dashboards/', () => {

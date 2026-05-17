@@ -117,13 +117,10 @@ export function extractTriggerPhrases(cellText: string): string[] {
     return ' ';
   });
 
-  // Mixed quoted/unquoted resolver rows use commas as phrase separators.
-  // Unquoted prose rows often use commas inside a single description, so split
-  // those only on semicolons. This keeps rows like `User shares a link, article,
-  // tweet, or idea` from becoming broad one-word triggers while allowing local
-  // resolver rows to append unquoted phrase variants beside quoted examples.
-  const unquotedSeparator = quoted.length > 0 ? /[;,]/g : /;/g;
-  const source = [...quoted, ...unquoted.split(unquotedSeparator)];
+  // When quoted phrases are present, treat them as the authoritative list.
+  // Surrounding prose like `things like "alpha" and "beta"` is explanatory,
+  // not another trigger phrase.
+  const source = quoted.length > 0 ? quoted : unquoted.split(/;/g);
 
   return [...new Set(source
     .map(normalizeText)

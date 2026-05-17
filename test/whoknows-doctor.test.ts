@@ -39,12 +39,12 @@ function cleanup() {
 }
 
 describe('whoknows_health doctor check', () => {
-  it('warns when fixture file is missing entirely', async () => {
+  it('finds the packaged fixture even when gbrain is invoked outside the repo', async () => {
     try {
       const check = await whoknowsHealthCheck(stubEngine);
       expect(check.name).toBe('whoknows_health');
-      expect(check.status).toBe('warn');
-      expect(check.message).toContain('fixture missing');
+      expect(check.status).toBe('ok');
+      expect(check.message).toContain('whoknows-eval.jsonl');
     } finally {
       cleanup();
     }

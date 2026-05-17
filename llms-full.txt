@@ -78,6 +78,15 @@ writing or reviewing an operation, consult `src/core/operations.ts` for the cont
 
 ## Before shipping
 
+When changing git helper hardening, verify the exact argv against real Git for each command.
+Global `git` options, `clone` options, and `pull` options are not interchangeable; keep
+clone-only flags out of the pre-`pull` argv and cover the shape in `test/git-remote.test.ts`.
+
+When schema.sql adds an index or constraint that references a newly added column on an
+already-existing table, update both Postgres and PGLite forward-reference bootstraps
+before running migrations. Cover it in `test/schema-bootstrap-coverage.test.ts`; otherwise
+older live brains can fail before the numbered migration gets a chance to add the column.
+
 Easiest path: `bun run ci:local` runs the full CI gate inside Docker (gitleaks,
 unit tests with `DATABASE_URL` unset, then all 29 E2E files sequentially against a
 fresh pgvector container) and tears down. Use `bun run ci:local:diff` for the

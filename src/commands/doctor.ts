@@ -100,13 +100,18 @@ export async function whoknowsHealthCheck(_engine: BrainEngine): Promise<Check> 
   try {
     const { existsSync, readFileSync, statSync } = await import('fs');
     const path = await import('path');
-    const repoRoot = process.cwd();
-    const fixturePath = path.join(repoRoot, 'test/fixtures/whoknows-eval.jsonl');
-    if (!existsSync(fixturePath)) {
+    const { fileURLToPath } = await import('url');
+    const packagedRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const relativeFixturePath = 'test/fixtures/whoknows-eval.jsonl';
+    const fixturePath = [
+      path.join(process.cwd(), relativeFixturePath),
+      path.join(packagedRoot, relativeFixturePath),
+    ].find((candidate) => existsSync(candidate));
+    if (!fixturePath) {
       return {
         name: 'whoknows_health',
         status: 'warn',
-        message: `whoknows eval fixture missing at test/fixtures/whoknows-eval.jsonl. Fix: hand-label 10 queries you'd actually run, format {query, expected_top_3_slugs, notes}.`,
+        message: `whoknows eval fixture missing at ${relativeFixturePath}. Fix: hand-label 10 queries you'd actually run, format {query, expected_top_3_slugs, notes}.`,
       };
     }
     const stat = statSync(fixturePath);
@@ -2090,7 +2095,11 @@ export async function runDoctor(engine: BrainEngine | null, args: string[], dbSo
        SELECT 'fallback_with_fm_date' AS kind, COUNT(*)::text AS count
          FROM sample
         WHERE effective_date_source = 'fallback'
-          AND (frontmatter ? 'event_date' OR frontmatter ? 'date' OR frontmatter ? 'published')
+          AND (
+            NULLIF(BTRIM(frontmatter->>'event_date'), '') IS NOT NULL
+            OR NULLIF(BTRIM(frontmatter->>'date'), '') IS NOT NULL
+            OR NULLIF(BTRIM(frontmatter->>'published'), '') IS NOT NULL
+          )
        UNION ALL
        SELECT 'future_dated', COUNT(*)::text FROM sample
         WHERE effective_date IS NOT NULL AND effective_date > NOW() + INTERVAL '1 year'

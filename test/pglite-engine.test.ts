@@ -1261,6 +1261,12 @@ describe('PGLiteEngine: getHealth graph metrics', () => {
     expect(h.timeline_coverage).toBeCloseTo(1 / 3, 2);
   });
 
+  test('timeline extraction does not make pages stale', async () => {
+    await engine.addTimelineEntry('people/alice', { date: '2026-01-15', summary: 'Joined' });
+    const h = await engine.getHealth();
+    expect(h.stale_pages).toBe(0);
+  });
+
   test('most_connected lists top entities by link count', async () => {
     await engine.addLink('people/alice', 'companies/acme', '', 'works_at');
     await engine.addLink('people/bob', 'companies/acme', '', 'invested_in');
@@ -1279,6 +1285,22 @@ describe('PGLiteEngine: getHealth graph metrics', () => {
     await engine.addLink('people/alice', 'companies/acme', '', 'works_at');
     const h2 = await engine.getHealth();
     expect(h2.orphan_pages).toBe(1);
+  });
+
+  test('orphan_pages ignores raw/generated non-linkable pages', async () => {
+    await engine.putPage('raw/apollo-ops/slack-daily-brief', { ...testPage, title: 'Raw Slack Brief' });
+    await engine.putPage('outputs/health-check-2026-05-01', { ...testPage, title: 'Health Check' });
+    const h = await engine.getHealth();
+    expect(h.orphan_pages).toBe(3);
+  });
+
+  test('orphan_pages ignores isolated sources', async () => {
+    await (engine as any).db.query(
+      `INSERT INTO sources (id, name, config) VALUES ('isolated', 'isolated', '{"federated": false}'::jsonb)`,
+    );
+    await engine.putPage('isolated/loner', { ...testPage, title: 'Isolated Loner' }, { sourceId: 'isolated' });
+    const h = await engine.getHealth();
+    expect(h.orphan_pages).toBe(3);
   });
 });
 

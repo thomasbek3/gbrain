@@ -715,14 +715,15 @@ export interface BrainStats {
 export interface BrainHealth {
   page_count: number;
   embed_coverage: number;
+  /**
+   * Pages with at least one chunk that still needs an embedding. Timeline
+   * entries and metadata-only updates do not make the source page stale.
+   */
   stale_pages: number;
   /**
-   * Islanded pages — zero inbound AND zero outbound links. A hub page
-   * that has references out but no back-references is NOT an orphan under
-   * this definition (it's working as intended as an index). The metric
-   * aims at "pages I forgot to connect to anything", not the stricter
-   * graph-theory "no inbound" definition. Both engines share this
-   * semantics after Bug 11 doc-drift fix.
+   * Linkable islanded pages — zero inbound AND zero outbound links after
+   * excluding raw/generated/pseudo slugs. A hub page that has references out
+   * but no back-references is NOT an orphan under this definition.
    */
   orphan_pages: number;
   missing_embeddings: number;

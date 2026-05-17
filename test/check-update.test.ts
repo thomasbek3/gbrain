@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { parseSemver, isMinorOrMajorBump, extractChangelogBetween } from '../src/commands/check-update.ts';
+import { parseSemver, isMinorOrMajorBump, extractChangelogBetween, runCheckUpdate } from '../src/commands/check-update.ts';
 
 describe('parseSemver', () => {
   test('parses standard version', () => {
@@ -122,6 +122,36 @@ describe('extractChangelogBetween', () => {
 });
 
 describe('check-update CLI', () => {
+  test('falls back to master package.json when GitHub has no releases', async () => {
+    const originalFetch = globalThis.fetch;
+    const originalLog = console.log;
+    const logs: string[] = [];
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/releases/latest')) {
+          return new Response('', { status: 404 });
+        }
+        if (url.endsWith('/package.json')) {
+          return new Response(JSON.stringify({ version: '99.0.0' }), { status: 200 });
+        }
+        return new Response('', { status: 404 });
+      }) as typeof fetch;
+      console.log = (msg?: unknown) => {
+        logs.push(String(msg));
+      };
+
+      await runCheckUpdate(['--json']);
+
+      const output = JSON.parse(logs.join('\n'));
+      expect(output.latest_version).toBe('99.0.0');
+      expect(output.error).toBeUndefined();
+    } finally {
+      globalThis.fetch = originalFetch;
+      console.log = originalLog;
+    }
+  });
+
   test('check-update is in CLI_ONLY set', async () => {
     const source = await Bun.file(
       new URL('../src/cli.ts', import.meta.url).pathname
